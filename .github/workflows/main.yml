@@ -4,7 +4,8 @@ name: Build J2ME Forge APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
@@ -14,41 +15,47 @@ jobs:
       - name: Get project
         uses: actions/checkout@v4
 
+      - name: Extract project ZIP
+        run: |
+          mkdir -p project
+          unzip -q j2me-forge.zip -d project
+
+      - name: Locate Android project
+        id: locate
+        run: |
+          WRAPPER=$(find project -type f -name gradlew -print -quit)
+
+          if [ -z "$WRAPPER" ]; then
+            echo "::error::Android Gradle project not found. ZIP may need a native Android wrapper."
+            find project -maxdepth 3 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$WRAPPER")
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          chmod +x "$WRAPPER"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+          with:
+            packages: 'platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 build-tools;36.0.0'
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
-
-      - name: Install Android SDK
-        run: |
-          sdkmanager "platforms;android-36-ext1" "build-tools;36.0.0"
-
-      - name: Generate debug key
-        run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Build APK
-        run: gradle --no-daemon :app:assembleDebug
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: J2ME-Forge-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: project/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
